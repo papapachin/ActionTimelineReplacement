@@ -33,26 +33,32 @@ internal sealed unsafe class VisualSelectionHooks : IDisposable
         DelayedHitStackSlot,
     }
 
-    private readonly record struct Site(int Offset, string Instructions, VisualResource Resource, Destination Output)
+    private readonly record struct SelectionSignature(
+        string Instructions,
+        VisualResource Resource,
+        Destination Output,
+        int MatchCount = 1,
+        string FollowingInstructions = "")
     {
         public byte[] Original { get; } = Convert.FromHexString(Instructions);
+        public string Pattern => Instructions + FollowingInstructions;
     }
 
-    // Each window is the shortest complete sequence of at least seven bytes that
-    // includes the resource selection. These windows have no branches or RIP-relative operands.
-    private static readonly Site[] Sites =
+    // Patch windows contain at least seven bytes of whole instructions without branches or RIP-relative operands.
+    // Following instructions can disambiguate a match without widening its patch window.
+    private static readonly SelectionSignature[] Signatures =
     [
-        new(0x8BCDFD, "488B4B08440FB67824", VisualResource.CastTimeline, Destination.R15d),
-        new(0x8CD4C7, "0FB74E0A6685C9", VisualResource.CastVfx, Destination.EcxAndZeroFlag),
-        new(0x8CD526, "488B4B200FB7460A", VisualResource.CastVfx, Destination.Eax),
-        new(0x90C606, "41F6473C020FBF7020", VisualResource.ReleaseTimeline, Destination.SignedEsi),
-        new(0x902ECE, "458D67016645397D20", VisualResource.ActionEffectReleaseTimeline, Destination.ZeroFlag),
-        new(0x903015, "8855E0410FB75520", VisualResource.ActionEffectReleaseTimeline, Destination.Edx),
-        new(0x9034A4, "410FB75520B96F010000", VisualResource.ActionEffectReleaseTimeline, Destination.Edx),
-        new(0x902E46, "448BCB0FB7500C", VisualResource.ImmediateHitTimeline, Destination.Edx),
-        new(0x903179, "448BCB0FB7500C", VisualResource.ImmediateHitTimeline, Destination.Edx),
-        new(0xB2C65A, "450FB77D0C498BCE", VisualResource.DelayedHitTimeline, Destination.R15d),
-        new(0xB2C691, "410FB7450C6689442450", VisualResource.DelayedHitTimeline, Destination.DelayedHitStackSlot),
+        new("488B4B08440FB67824", VisualResource.CastTimeline, Destination.R15d),
+        new("0FB74E0A6685C9", VisualResource.CastVfx, Destination.EcxAndZeroFlag,
+            FollowingInstructions: "74 ?? E8 ?? ?? ?? ?? 48 8B F8 48 85 C0"),
+        new("488B4B200FB7460A", VisualResource.CastVfx, Destination.Eax),
+        new("41F6473C020FBF7020", VisualResource.ReleaseTimeline, Destination.SignedEsi),
+        new("458D67016645397D20", VisualResource.ActionEffectReleaseTimeline, Destination.ZeroFlag),
+        new("8855E0410FB75520", VisualResource.ActionEffectReleaseTimeline, Destination.Edx),
+        new("410FB75520B96F010000", VisualResource.ActionEffectReleaseTimeline, Destination.Edx),
+        new("448BCB0FB7500C", VisualResource.ImmediateHitTimeline, Destination.Edx, MatchCount: 2),
+        new("450FB77D0C498BCE", VisualResource.DelayedHitTimeline, Destination.R15d),
+        new("410FB7450C6689442450", VisualResource.DelayedHitTimeline, Destination.DelayedHitStackSlot),
     ];
 
     private sealed class InstalledSite(nint address, byte[] original, AsmHook hook)
@@ -67,27 +73,14 @@ internal sealed unsafe class VisualSelectionHooks : IDisposable
 
     internal VisualSelectionHooks(ISigScanner scanner, delegate* unmanaged<VisualResource, int> select)
     {
-        var module = scanner.Module;
-        var textStart = scanner.TextSectionOffset;
-        var textEnd = textStart + scanner.TextSectionSize;
-        foreach (var site in Sites)
-        {
-            var expected = site.Original;
-            if (site.Offset < textStart || site.Offset + expected.Length > textEnd ||
-                !new ReadOnlySpan<byte>((void*)(module.BaseAddress + site.Offset), expected.Length).SequenceEqual(expected))
-            {
-                throw new InvalidOperationException($"Client instructions differ at {site.Resource} (+0x{site.Offset:X}).");
-            }
-        }
-
+        var sites = ResolveSites(scanner);
         try
         {
-            foreach (var site in Sites)
+            foreach (var (signature, address) in sites)
             {
-                var address = module.BaseAddress + site.Offset;
-                var hook = new AsmHook(address, BuildAssembly(site, (nuint)select),
-                    $"ATR {site.Resource} (+0x{site.Offset:X})", AsmHookBehaviour.ExecuteAfter);
-                _hooks.Add(new InstalledSite(address, site.Original, hook));
+                var hook = new AsmHook(address, BuildAssembly(signature, (nuint)select),
+                    $"ATR {signature.Resource}/{signature.Output} (0x{address:X})", AsmHookBehaviour.ExecuteAfter);
+                _hooks.Add(new InstalledSite(address, signature.Original, hook));
             }
         }
         catch
@@ -95,6 +88,37 @@ internal sealed unsafe class VisualSelectionHooks : IDisposable
             Dispose();
             throw;
         }
+    }
+
+    private static List<(SelectionSignature Signature, nint Address)> ResolveSites(ISigScanner scanner)
+    {
+        var sites = new List<(SelectionSignature, nint)>();
+        var textStart = scanner.Module.BaseAddress + scanner.TextSectionOffset;
+        var textEnd = textStart + scanner.TextSectionSize;
+        foreach (var signature in Signatures)
+        {
+            var matches = scanner.ScanAllText(signature.Pattern);
+            if (matches.Length != signature.MatchCount)
+            {
+                throw new InvalidOperationException(
+                    $"Expected {signature.MatchCount} matches for {signature.Resource}/{signature.Output}, found {matches.Length}.");
+            }
+
+            var expected = signature.Original;
+            foreach (var address in matches)
+            {
+                if (address < textStart || address > textEnd - expected.Length ||
+                    !MemoryHelper.Cast<byte>(address, expected.Length).SequenceEqual(expected))
+                {
+                    throw new InvalidOperationException(
+                        $"Client instructions differ at {signature.Resource}/{signature.Output} (0x{address:X}).");
+                }
+
+                sites.Add((signature, address));
+            }
+        }
+
+        return sites;
     }
 
     public void Enable()
@@ -107,13 +131,13 @@ internal sealed unsafe class VisualSelectionHooks : IDisposable
             }
             finally
             {
-                var instructions = new ReadOnlySpan<byte>((void*)site.Address, site.Original.Length);
-                site.Patched = instructions.SequenceEqual(site.Original) ? null : instructions.ToArray();
+                var instructions = MemoryHelper.ReadRaw(site.Address, site.Original.Length);
+                site.Patched = instructions.AsSpan().SequenceEqual(site.Original) ? null : instructions;
             }
         }
     }
 
-    private static byte[] BuildAssembly(Site site, nuint select)
+    private static byte[] BuildAssembly(SelectionSignature signature, nuint select)
     {
         // The client stack is 16-byte aligned at each site. Preserve flags, all
         // volatile integer registers, and XMM0–5 across the Windows x64 callback.
@@ -123,7 +147,6 @@ internal sealed unsafe class VisualSelectionHooks : IDisposable
         const int savedRcx = savedRdx + registerSize;
         const int savedRax = savedRcx + registerSize;
         const int savedFlags = savedRax + registerSize;
-        const int delayedHitSlot = savedFlags + registerSize + 0x50; // Original RSP + 0x50.
 
         var asm = new Assembler(64);
         var restore = asm.CreateLabel();
@@ -142,14 +165,14 @@ internal sealed unsafe class VisualSelectionHooks : IDisposable
         asm.movdqu(__[rsp + 0x50], xmm3);
         asm.movdqu(__[rsp + 0x60], xmm4);
         asm.movdqu(__[rsp + 0x70], xmm5);
-        asm.mov(ecx, (int)site.Resource);
+        asm.mov(ecx, (int)signature.Resource);
         asm.mov(rax, (ulong)select);
         asm.call(rax);
         asm.test(eax, eax);
         asm.js(restore);
         asm.mov(eax, eax);
 
-        switch (site.Output)
+        switch (signature.Output)
         {
             case Destination.R15d:
                 asm.mov(r15d, eax);
@@ -174,11 +197,20 @@ internal sealed unsafe class VisualSelectionHooks : IDisposable
                 asm.or(__qword_ptr[rsp + savedFlags], 0x40);
                 break;
             case Destination.DelayedHitStackSlot:
+                var decoder = Decoder.Create(64, new ByteArrayCodeReader(signature.Original));
+                decoder.Decode(out _);
+                decoder.Decode(out var store);
+                if (store.Code != Code.Mov_rm16_r16 || store.MemoryBase != Register.RSP || store.Op1Register != Register.AX)
+                {
+                    throw new InvalidOperationException("Expected the delayed hit timeline to be written to the stack.");
+                }
+
+                var delayedHitSlot = savedFlags + registerSize + (int)store.MemoryDisplacement64;
                 asm.mov(__[rsp + savedRax], rax);
                 asm.mov(__[rsp + delayedHitSlot], ax);
                 break;
             default:
-                throw new ArgumentOutOfRangeException(nameof(site));
+                throw new ArgumentOutOfRangeException(nameof(signature));
         }
 
         asm.Label(ref restore);
@@ -239,7 +271,7 @@ internal sealed unsafe class VisualSelectionHooks : IDisposable
 
         // AsmHook leaves a jump to its original-code trampoline after disposal.
         // Restore our instruction window so a reload starts from the client code.
-        var instructions = new ReadOnlySpan<byte>((void*)site.Address, site.Original.Length);
+        var instructions = MemoryHelper.Cast<byte>(site.Address, site.Original.Length);
         if (!instructions.SequenceEqual(site.Patched))
         {
             return;

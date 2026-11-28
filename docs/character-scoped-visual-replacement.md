@@ -17,7 +17,7 @@ ATR 按本地施放者和技能 ID 匹配预设。Lumina 提供游戏原值和�
 
 - [预设模型](../Models/ActionOffsetModel.cs) 在字段、开关或优先级变化时更新 [生效值](../Hookers/ActionOffsetAction.cs)。每个技能和字段选用已启用的最高优先级预设。新增条目和恢复默认值共用 Lumina 字段映射。
 - [施放者识别](../Hookers/LocalActionVisualHooks.cs) 在起手、释放、动作结果接收和延迟命中入口建立本次调用的替换范围。`ActionEffectHandler.Receive` 提供即时命中的施放者实体和技能 ID。延迟命中在客户端记录的施放者和来源序号一致时使用对应的技能 ID。嵌套调用结束后恢复外层范围。
-- [资源选择](../Hookers/VisualSelectionHooks.cs) 在已核对的客户端指令处替换编号，保留原调用的目标和其他参数。Iced 生成机器码，Dalamud 用字节码构造 Hook。客户端版本与指令字节匹配后才启用，卸载时恢复插件安装的指令跳转。
+- [资源选择](../Hookers/VisualSelectionHooks.cs) 由 Dalamud 扫描签名定位，在匹配数量和原指令字节通过检查后安装 Hook。Iced 解析延迟 Hit 的栈位置并生成机器码。替换保留原调用的目标和其他参数，卸载时恢复插件安装的指令跳转。客户端版本仍需通过兼容性检查。
 
 公开的 `PlayTimeline` 和 `PlayActionTimeline` 接口提供播放者和时间轴 ID。部分起手演出直接进入更底层的播放函数，独立施法 VFX 也有自己的创建分支。ATR 在这些分支各自选择资源的位置接入，并沿用上游传递的技能上下文。[PlayTimeline](https://github.com/aers/FFXIVClientStructs/blob/main/FFXIVClientStructs/FFXIV/Client/Game/Control/ActionTimelineSequencer.cs) · [TimelineContainer](https://ffxiv.wildwolf.dev/api/FFXIVClientStructs.FFXIV.Client.Game.Character.TimelineContainer.html)
 

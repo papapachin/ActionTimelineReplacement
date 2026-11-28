@@ -92,15 +92,22 @@ internal sealed unsafe class LocalActionVisualHooks : IDisposable
             throw new InvalidOperationException("Could not resolve GetSpellIdForAction.");
         }
 
+        var receive = ActionEffectHandler.MemberFunctionPointers.Receive;
+        if (receive == null)
+        {
+            throw new InvalidOperationException("Could not resolve ActionEffectHandler.Receive.");
+        }
+
         _ = ActionOffsetDefinition.AnimationStart;
 
         try
         {
-            _castVisual = CreateHook<UpdateCastVisual>(Service.Scanner.ScanText(CastVisualSignature), UpdateCastVisualDetour);
-            _releaseVisual = CreateHook<PlayReleaseVisual>(Service.Scanner.ScanText(ReleaseVisualSignature), PlayReleaseVisualDetour);
-            _actionEffect = CreateHook<ActionEffectHandler.Delegates.Receive>(
-                (nint)ActionEffectHandler.MemberFunctionPointers.Receive, ReceiveActionEffectDetour);
-            _delayedHit = CreateHook<ResolveDelayedHit>(Service.Scanner.ScanText(DelayedHitSignature), ResolveDelayedHitDetour);
+            var interop = Service.Interop;
+            _castVisual = TrackHook(interop.HookFromSignature<UpdateCastVisual>(CastVisualSignature, UpdateCastVisualDetour));
+            _releaseVisual = TrackHook(interop.HookFromSignature<PlayReleaseVisual>(ReleaseVisualSignature, PlayReleaseVisualDetour));
+            _actionEffect = TrackHook(interop.HookFromAddress<ActionEffectHandler.Delegates.Receive>(
+                (nint)receive, ReceiveActionEffectDetour));
+            _delayedHit = TrackHook(interop.HookFromSignature<ResolveDelayedHit>(DelayedHitSignature, ResolveDelayedHitDetour));
 
             var selection = new VisualSelectionHooks(Service.Scanner, &SelectVisualResource);
             _hooks.Add(selection);
@@ -119,14 +126,8 @@ internal sealed unsafe class LocalActionVisualHooks : IDisposable
         }
     }
 
-    private Hook<T> CreateHook<T>(nint address, T detour) where T : Delegate
+    private Hook<T> TrackHook<T>(Hook<T> hook) where T : Delegate
     {
-        if (address == 0)
-        {
-            throw new InvalidOperationException($"Could not resolve {typeof(T).Name}.");
-        }
-
-        var hook = Service.Interop.HookFromAddress(address, detour);
         _hooks.Add(hook);
         return hook;
     }
