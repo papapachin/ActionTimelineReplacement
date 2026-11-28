@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using ActionTimelineReplacement.Hookers;
 using Lumina.Excel.Sheets;
 
 namespace ActionTimelineReplacement.Helpers;
@@ -15,11 +16,11 @@ internal static class ActionLookup
 
     public static (short start, short end, short hit, short cast) GetOriginal(uint id)
     {
-        var act = Service.DataManager.GetExcelSheet<Action>().GetRow(id);
+        var action = Service.DataManager.GetExcelSheet<Action>().GetRow(id);
         return (
-            (short)act.AnimationStart.RowId,
-            (short)act.AnimationEnd.RowId,
-            (short)act.ActionTimelineHit.RowId,
-            (short)act.VFX.RowId);
+            ActionOffsetDefinition.AnimationStart.GetDefaultValue(action),
+            ActionOffsetDefinition.AnimationEnd.GetDefaultValue(action),
+            ActionOffsetDefinition.ActionTimelineHit.GetDefaultValue(action),
+            ActionOffsetDefinition.CastVfx.GetDefaultValue(action));
     }
 }

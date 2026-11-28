@@ -7,6 +7,8 @@ It can assist some mods in separating skills that originally use the same timeli
 So as to achieve the effect of customizing the performances of these skills in cooperation with some mods. 
 For example, the casting timeline of the Samurai's Iajitsu skill and the hit timelines of various  AOE skills.  
 
+Presets apply to actions cast by the local character on supported client builds.
+
 Open config window by `/atr`.
 
 
@@ -53,3 +55,7 @@ Therefore, when multiple skills use the same tmb, mods can do nothing even if th
 
 ### 3. Can the modifications made by ATR be synchronized through Mare?
 Unfortunately, for now, the modifications of ATR cannot be synchronized through Mar
+
+## Development notes
+
+[Character-scoped timeline and VFX replacement](docs/character-scoped-visual-replacement.md)

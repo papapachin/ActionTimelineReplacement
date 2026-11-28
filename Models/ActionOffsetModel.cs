@@ -25,16 +25,13 @@ public sealed class ActionOffsetModel :
         _priority = priority;
         _enable = enable;
 
-        priority.OnChanged -= action.UpdatePriorityOrEnable;
-        priority.OnChanged += action.UpdatePriorityOrEnable;
+        priority.OnChanged += Changed;
         foreach (var boolModel in _enable)
         {
-            boolModel.OnChanged -= action.UpdatePriorityOrEnable;
-            boolModel.OnChanged += action.UpdatePriorityOrEnable;
+            boolModel.OnChanged += Changed;
         }
 
         _action.RegisterModel(this);
-        _action.UpdateValue(this);
     }
 
     public int Priority => _priority.Value;
@@ -42,7 +39,7 @@ public sealed class ActionOffsetModel :
 
     public override void Changed()
     {
-        _action.UpdateValue(this);
+        _action.UpdateReplacement();
     }
 
     protected override bool DrawImplementation()
@@ -84,6 +81,12 @@ public sealed class ActionOffsetModel :
 
     public void Dispose()
     {
+        _priority.OnChanged -= Changed;
+        foreach (var boolModel in _enable)
+        {
+            boolModel.OnChanged -= Changed;
+        }
+
         _action.UnregisterModel(this);
     }
 }

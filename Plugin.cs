@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using ActionTimelineReplacement.Hookers;
 using ActionTimelineReplacement.Models;
 using ActionTimelineReplacement.Windows;
 using Dalamud.Plugin;
@@ -16,7 +17,16 @@ public sealed class Plugin : IDalamudPlugin
 
         Service.Model = pluginInterface.GetPluginConfig() as MainModel ?? new MainModel();
 
-        _disposables = [new WindowManager(), Service.Model];
+        _disposables = [Service.Model, new WindowManager()];
+        try
+        {
+            var visuals = Service.Framework.RunOnFrameworkThread(() => new LocalActionVisualHooks()).GetAwaiter().GetResult();
+            _disposables = _disposables.Add(visuals);
+        }
+        catch (Exception exception)
+        {
+            Service.Log.Error(exception, "Could not install local action visual hooks.");
+        }
     }
 
     public void Dispose()
