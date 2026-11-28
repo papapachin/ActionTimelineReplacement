@@ -29,32 +29,24 @@ internal sealed unsafe class LocalActionVisualHooks : IDisposable
         GameObjectId targetId, Vector3* position, float timing, ushort sequence, uint variation, uint ballistaId);
     private delegate void ResolveDelayedHit(uint objectIndex, nint unused, uint sequence);
 
-    private enum VisualStage
-    {
-        None,
-        Cast,
-        Release,
-        ActionEffect,
-        DelayedHit,
-    }
-
     private readonly record struct VisualOverrides(
-        VisualStage Stage,
         ushort? CastTimeline = null,
         ushort? CastVfx = null,
         ushort? ReleaseTimeline = null,
-        ushort? HitTimeline = null)
+        ushort? ActionEffectReleaseTimeline = null,
+        ushort? ImmediateHitTimeline = null,
+        ushort? DelayedHitTimeline = null)
     {
         public int Select(VisualResource resource)
         {
-            ushort? replacement = (Stage, resource) switch
+            ushort? replacement = resource switch
             {
-                (VisualStage.Cast, VisualResource.CastTimeline) => CastTimeline,
-                (VisualStage.Cast, VisualResource.CastVfx) => CastVfx,
-                (VisualStage.Release, VisualResource.ReleaseTimeline) => ReleaseTimeline,
-                (VisualStage.ActionEffect, VisualResource.ActionEffectReleaseTimeline) => ReleaseTimeline,
-                (VisualStage.ActionEffect, VisualResource.ImmediateHitTimeline) => HitTimeline,
-                (VisualStage.DelayedHit, VisualResource.DelayedHitTimeline) => HitTimeline,
+                VisualResource.CastTimeline => CastTimeline,
+                VisualResource.CastVfx => CastVfx,
+                VisualResource.ReleaseTimeline => ReleaseTimeline,
+                VisualResource.ActionEffectReleaseTimeline => ActionEffectReleaseTimeline,
+                VisualResource.ImmediateHitTimeline => ImmediateHitTimeline,
+                VisualResource.DelayedHitTimeline => DelayedHitTimeline,
                 _ => null,
             };
             return replacement.HasValue ? replacement.Value : -1;
@@ -64,6 +56,8 @@ internal sealed unsafe class LocalActionVisualHooks : IDisposable
     [ThreadStatic]
     private static VisualOverrides _active;
 
+    // Every detour gets its own scope, even when it has no replacements. A
+    // nested teammate action then uses the original resources.
     private readonly ref struct VisualScope
     {
         private readonly VisualOverrides _previous;
@@ -157,7 +151,7 @@ internal sealed unsafe class LocalActionVisualHooks : IDisposable
         {
             var spellId = ActionManager.GetSpellIdForAction((ActionType)cast->ActionType, cast->ActionId);
             var start = ActionOffsetAction.GetReplacement(spellId, ActionOffsetDefinition.AnimationStart);
-            visual = new VisualOverrides(VisualStage.Cast,
+            visual = new VisualOverrides(
                 CastTimeline: start is <= byte.MaxValue ? start : null,
                 CastVfx: ActionOffsetAction.GetReplacement(spellId, ActionOffsetDefinition.CastVfx));
         }
@@ -170,7 +164,7 @@ internal sealed unsafe class LocalActionVisualHooks : IDisposable
         GameObjectId targetId, Vector3* position, float timing, ushort sequence, uint variation, uint ballistaId)
     {
         var visual = IsLocalPlayer(caster)
-            ? new VisualOverrides(VisualStage.Release,
+            ? new VisualOverrides(
                 ReleaseTimeline: ActionOffsetAction.GetReplacement(spellId, ActionOffsetDefinition.AnimationEnd))
             : default;
 
@@ -186,13 +180,11 @@ internal sealed unsafe class LocalActionVisualHooks : IDisposable
         if (header != null && IsLocalPlayer(caster) && caster->EntityId == casterEntityId)
         {
             var spellId = header->SpellId;
-            visual = new VisualOverrides(VisualStage.ActionEffect,
-                ReleaseTimeline: ActionOffsetAction.GetReplacement(spellId, ActionOffsetDefinition.AnimationEnd),
-                HitTimeline: ActionOffsetAction.GetReplacement(spellId, ActionOffsetDefinition.ActionTimelineHit));
+            visual = new VisualOverrides(
+                ActionEffectReleaseTimeline: ActionOffsetAction.GetReplacement(spellId, ActionOffsetDefinition.AnimationEnd),
+                ImmediateHitTimeline: ActionOffsetAction.GetReplacement(spellId, ActionOffsetDefinition.ActionTimelineHit));
         }
 
-        // A nested result installs its own scope, including an empty scope for a
-        // teammate's action with the same spell and target.
         using var scope = new VisualScope(visual);
         _actionEffect.Original(casterEntityId, caster, targetPosition, header, effects, targets);
     }
@@ -203,13 +195,10 @@ internal sealed unsafe class LocalActionVisualHooks : IDisposable
         var cast = local != null && local->ObjectIndex == objectIndex
             ? local->VirtualTable->GetCastInfo2(local)
             : null;
-
-        var visual = default(VisualOverrides);
-        if (cast != null && sequence != 0 && (ushort)cast->ResponseSourceSequence == sequence)
-        {
-            visual = new VisualOverrides(VisualStage.DelayedHit,
-                HitTimeline: ActionOffsetAction.GetReplacement(cast->ResponseSpellId, ActionOffsetDefinition.ActionTimelineHit));
-        }
+        var visual = cast != null && sequence != 0 && (ushort)cast->ResponseSourceSequence == sequence
+            ? new VisualOverrides(
+                DelayedHitTimeline: ActionOffsetAction.GetReplacement(cast->ResponseSpellId, ActionOffsetDefinition.ActionTimelineHit))
+            : default;
 
         using var scope = new VisualScope(visual);
         _delayedHit.Original(objectIndex, unused, sequence);
