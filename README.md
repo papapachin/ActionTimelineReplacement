@@ -55,7 +55,3 @@ Therefore, when multiple skills use the same tmb, mods can do nothing even if th
 
 ### 3. Can the modifications made by ATR be synchronized through Mare?
 Unfortunately, for now, the modifications of ATR cannot be synchronized through Mar
-
-## Development notes
-
-[Character-scoped timeline and VFX replacement](docs/character-scoped-visual-replacement.md)
