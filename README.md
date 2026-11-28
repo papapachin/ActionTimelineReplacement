@@ -7,6 +7,8 @@ It can assist some mods in separating skills that originally use the same timeli
 So as to achieve the effect of customizing the performances of these skills in cooperation with some mods. 
 For example, the casting timeline of the Samurai's Iajitsu skill and the hit timelines of various  AOE skills.  
 
+Presets apply to actions cast by the local character on supported client builds.
+
 Open config window by `/atr`.
 
 
