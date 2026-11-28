@@ -15,7 +15,6 @@
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <DefaultItemExcludes>$(DefaultItemExcludes);**/*.sync-conflict-*.cs</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup>
